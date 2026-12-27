@@ -19,7 +19,13 @@
 #include <linux/fs.h>
 #include <linux/slab.h>
 #include <linux/etherdevice.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+#include <linux/hex.h>
+#endif
 #include "wland_defs.h"
+#include "wland_fweh.h"
+#include "wland_dev.h"
 
 #define WIFI_NVRAM_FILE_NAME	"/etc/WLANMAC"
 

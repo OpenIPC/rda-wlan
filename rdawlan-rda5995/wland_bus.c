@@ -31,7 +31,6 @@
 #include <linux/module.h>
 #include <linux/debugfs.h>
 #include <linux/vmalloc.h>
-#include <asm/unaligned.h>
 #include <net/cfg80211.h>
 #include <net/rtnetlink.h>
 

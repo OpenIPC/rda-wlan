@@ -40,7 +40,7 @@ static void wland_fws_macdesc_set_name(struct wland_fws_info *fws,
 	struct wland_mac_descriptor *desc)
 {
 	if (desc == &fws->desc.other)
-		strlcpy(desc->name, "MAC-OTHER", sizeof(desc->name));
+		strscpy(desc->name, "MAC-OTHER", sizeof(desc->name));
 	else if (desc->mac_handle)
 		scnprintf(desc->name, sizeof(desc->name), "MAC-%d:%d",
 			desc->mac_handle, desc->interface_id);

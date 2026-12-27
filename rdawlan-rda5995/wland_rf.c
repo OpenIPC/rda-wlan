@@ -22,8 +22,8 @@
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/types.h>
-#include <asm/unaligned.h>
 
+#include "wland_compat.h"
 #include "wland_defs.h"
 #include "wland_dev.h"
 #include "wland_wid.h"

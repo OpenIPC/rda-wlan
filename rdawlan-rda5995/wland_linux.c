@@ -35,8 +35,8 @@
 #include <linux/udp.h>
 #include <linux/ppp_defs.h>
 #include <linux/usb.h>
-#include <asm/unaligned.h>
 
+#include "wland_compat.h"
 #include "wland_defs.h"
 #include "wland_utils.h"
 #include "wland_fweh.h"
@@ -141,7 +141,7 @@ static void _wland_set_mac_address(struct work_struct *work)
 	} else {
 		netdev_dbg(ifp->ndev, "MAC address updated to %pM\n",
 			   ifp->mac_addr);
-		memcpy(ifp->ndev->dev_addr, ifp->mac_addr, ETH_ALEN);
+		wland_set_dev_addr(ifp->ndev, ifp->mac_addr);
 	}
 }
 
@@ -249,7 +249,7 @@ int wland_sendpkt(struct wland_if *ifp, struct sk_buff *pktbuf)
 	return wland_bus_txdata(drvr->bus_if, pktbuf);
 }
 
-int wland_netdev_start_xmit(struct sk_buff *skb, struct net_device *ndev)
+static netdev_tx_t wland_netdev_start_xmit(struct sk_buff *skb, struct net_device *ndev)
 {
 	int ret = NETDEV_TX_OK;
 	unsigned int packet_len = skb->len;
@@ -338,9 +338,9 @@ static void wland_ethtool_get_drvinfo(struct net_device *ndev,
 	struct wland_if *ifp = netdev_priv(ndev);
 	struct wland_private *drvr = ifp->drvr;
 
-	strlcpy(info->driver, KBUILD_MODNAME, sizeof(info->driver));
+	strscpy(info->driver, KBUILD_MODNAME, sizeof(info->driver));
 	snprintf(info->version, sizeof(info->version), "%d", drvr->drv_version);
-	strlcpy(info->bus_info, dev_name(drvr->bus_if->dev),
+	strscpy(info->bus_info, dev_name(drvr->bus_if->dev),
 		sizeof(info->bus_info));
 }
 
@@ -348,6 +348,7 @@ static const struct ethtool_ops wland_ethtool_ops = {
 	.get_drvinfo = wland_ethtool_get_drvinfo,
 };
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
 static int wland_get_nickname(struct net_device *ndev, struct ifreq *ifr,
 			      int cmd)
 {
@@ -373,6 +374,7 @@ static int wland_netdev_ioctl_entry(struct net_device *ndev, struct ifreq *ifr,
 
 	return -EOPNOTSUPP;
 }
+#endif
 
 static int wland_netdev_stop(struct net_device *ndev)
 {
@@ -419,7 +421,11 @@ static int wland_netdev_open(struct net_device *ndev)
 	return ret;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
+static void wland_netdev_tx_timeout(struct net_device *dev, unsigned int txq)
+#else
 static void wland_netdev_tx_timeout(struct net_device *dev)
+#endif
 {
 	struct wland_if *ifp = netdev_priv(dev);
 
@@ -433,7 +439,9 @@ static const struct net_device_ops wland_netdev_ops_pri = {
 	.ndo_open = wland_netdev_open,
 	.ndo_stop = wland_netdev_stop,
 	.ndo_get_stats = wland_netdev_get_stats,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
 	.ndo_do_ioctl = wland_netdev_ioctl_entry,
+#endif
 	.ndo_start_xmit = wland_netdev_start_xmit,
 	.ndo_tx_timeout = wland_netdev_tx_timeout,
 	.ndo_set_mac_address = wland_netdev_set_mac_address,
@@ -453,12 +461,9 @@ int wland_netdev_attach(struct wland_if *ifp)
 
 	ndev->ethtool_ops = &wland_ethtool_ops;
 
-	memcpy(ndev->dev_addr, ifp->mac_addr, ETH_ALEN);
+	wland_set_dev_addr(ndev, ifp->mac_addr);
 
-	if (rtnl_is_locked())
-		err = register_netdevice(ndev);
-	else
-		err = register_netdev(ndev);
+	err = register_netdev(ndev);
 	if (err != 0) {
 		netdev_err(ndev, "failed to register netdev: %d\n", err);
 		goto fail;
@@ -494,16 +499,9 @@ static int wland_netdev_p2p_stop(struct net_device *ndev)
 	return 0;
 }
 
-static int wland_netdev_p2p_do_ioctl(struct net_device *ndev, struct ifreq *ifr,
-				     int cmd)
-{
-	return -EOPNOTSUPP;
-}
-
 static const struct net_device_ops wland_netdev_ops_p2p = {
 	.ndo_open = wland_netdev_p2p_open,
 	.ndo_stop = wland_netdev_p2p_stop,
-	.ndo_do_ioctl = wland_netdev_p2p_do_ioctl,
 	.ndo_start_xmit = wland_netdev_start_xmit,
 };
 
@@ -529,7 +527,7 @@ int wland_netdev_p2p_attach(struct wland_if *ifp)
 	ndev->netdev_ops = &wland_netdev_ops_p2p;
 	ndev->ethtool_ops = &wland_cfgp2p_ethtool_ops;
 
-	memcpy(ndev->dev_addr, ifp->mac_addr, ETH_ALEN);
+	wland_set_dev_addr(ndev, ifp->mac_addr);
 
 	if (register_netdev(ndev)) {
 		netdev_err(ndev, "failed to register P2P netdev\n");

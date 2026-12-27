@@ -27,8 +27,8 @@
 #include <linux/ieee80211.h>
 #include <linux/debugfs.h>
 #include <net/cfg80211.h>
-#include <asm/unaligned.h>
 
+#include "wland_compat.h"
 #include "wland_defs.h"
 #include "wland_fweh.h"
 #include "wland_dev.h"

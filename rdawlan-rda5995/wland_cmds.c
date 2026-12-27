@@ -28,8 +28,8 @@
 #include <net/cfg80211.h>
 #include <net/rtnetlink.h>
 #include <linux/firmware.h>
-#include <asm/unaligned.h>
 
+#include "wland_compat.h"
 #include "wland_defs.h"
 #include "wland_utils.h"
 #include "wland_fweh.h"
