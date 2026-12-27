@@ -463,6 +463,9 @@ int wland_netdev_attach(struct wland_if *ifp)
 
 	wland_set_dev_addr(ndev, ifp->mac_addr);
 
+	INIT_WORK(&ifp->setmacaddr_work, _wland_set_mac_address);
+	INIT_WORK(&ifp->multicast_work, _wland_set_multicast_list);
+
 	err = register_netdev(ndev);
 	if (err != 0) {
 		netdev_err(ndev, "failed to register netdev: %d\n", err);
@@ -472,10 +475,6 @@ int wland_netdev_attach(struct wland_if *ifp)
 	netdev_dbg(ndev, "rdawlan host driver (MAC %pM, MTU %d)\n",
 		   ndev->dev_addr, ndev->mtu);
 
-	INIT_WORK(&ifp->setmacaddr_work, _wland_set_mac_address);
-	INIT_WORK(&ifp->multicast_work, _wland_set_multicast_list);
-
-	ndev->needs_free_netdev = true;
 	return 0;
 
 fail:
@@ -535,7 +534,6 @@ int wland_netdev_p2p_attach(struct wland_if *ifp)
 		return -EBADE;
 	}
 
-	ndev->needs_free_netdev = true;
 	return 0;
 }
 
@@ -574,6 +572,7 @@ struct wland_if *wland_add_if(struct wland_private *drvr, s32 bssidx,
 			if (ifp->ndev) {
 				netif_stop_queue(ifp->ndev);
 				unregister_netdev(ifp->ndev);
+				free_netdev(ifp->ndev);
 				drvr->iflist[bssidx] = NULL;
 			}
 		} else {
@@ -618,46 +617,54 @@ struct wland_if *wland_add_if(struct wland_private *drvr, s32 bssidx,
 	return ifp;
 }
 
-void wland_del_if(struct wland_private *drvr, s32 bssidx)
+void wland_netdev_detach(struct wland_if *ifp)
 {
-	struct wland_if *ifp = drvr->iflist[bssidx];
+	bool primary = ifp->ndev->netdev_ops == &wland_netdev_ops_pri;
 
-	if (!ifp) {
-		dev_err(drvr->bus_if->dev, "missing interface for index %d\n", bssidx);
-		return;
+	if (primary) {
+		/* Bus teardown does not hold RTNL; ndo_open may be running */
+		rtnl_lock();
+		wland_netdev_stop(ifp->ndev);
+		rtnl_unlock();
+	} else {
+		netif_stop_queue(ifp->ndev);
 	}
 
-	if (ifp->ndev) {
-		if (bssidx == 0) {
-			if (ifp->ndev->netdev_ops == &wland_netdev_ops_pri) {
-				/*
-				 * Bus teardown and firmware event work do not
-				 * hold RTNL; ndo_open may still be running.
-				 */
-				rtnl_lock();
-				wland_netdev_stop(ifp->ndev);
-				rtnl_unlock();
-			}
-		} else {
-			netif_stop_queue(ifp->ndev);
-		}
+	unregister_netdev(ifp->ndev);
 
-		if (ifp->ndev->netdev_ops == &wland_netdev_ops_pri) {
-			cancel_work_sync(&ifp->setmacaddr_work);
-			cancel_work_sync(&ifp->multicast_work);
-		}
+	if (primary) {
+		cancel_work_sync(&ifp->setmacaddr_work);
+		cancel_work_sync(&ifp->multicast_work);
+	}
+}
 
-		/* Unregistering also frees the netdev */
-		unregister_netdev(ifp->ndev);
-		if (bssidx == 0 && drvr->config && !IS_ERR(drvr->config)) {
-			wland_cfg80211_detach(drvr->config);
-			drvr->config = NULL;
-		}
-		drvr->iflist[bssidx] = NULL;
+void wland_del_ifs(struct wland_private *drvr)
+{
+	struct wland_if *ifp;
+	int i;
 
-	} else {
-		drvr->iflist[bssidx] = NULL;
-		kfree(ifp);
+	for (i = WLAND_MAX_IFS - 1; i >= 0; i--) {
+		ifp = drvr->iflist[i];
+		if (!ifp)
+			continue;
+		wland_fws_del_interface(ifp);
+		if (ifp->ndev)
+			wland_netdev_detach(ifp);
+	}
+
+	if (!IS_ERR_OR_NULL(drvr->config))
+		wland_cfg80211_detach(drvr->config);
+	drvr->config = NULL;
+
+	for (i = WLAND_MAX_IFS - 1; i >= 0; i--) {
+		ifp = drvr->iflist[i];
+		if (!ifp)
+			continue;
+		drvr->iflist[i] = NULL;
+		if (ifp->ndev)
+			free_netdev(ifp->ndev);
+		else
+			kfree(ifp);
 	}
 }
 

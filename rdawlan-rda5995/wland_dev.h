@@ -523,7 +523,8 @@ int wland_netdev_attach(struct wland_if *ifp);
 int wland_netdev_p2p_attach(struct wland_if *ifp);
 struct wland_if *wland_add_if(struct wland_private *drvr, s32 bssidx,
 			      s32 ifidx, char *name, u8 *mac_addr);
-void wland_del_if(struct wland_private *drvr, s32 bssidx);
+void wland_netdev_detach(struct wland_if *ifp);
+void wland_del_ifs(struct wland_private *drvr);
 
 u8 wland_check_test_mode(void);
 void wland_set_test_mode(u8 mode);

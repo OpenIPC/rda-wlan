@@ -95,11 +95,6 @@ static void wland_fweh_event_worker(struct work_struct *work)
 		} else if (event->code == WLAND_E_IF_CHANGE) {
 			wland_fws_macdesc_init(ifp->fws_desc, ifp->mac_addr,
 				ifp->ifidx);
-		} else if (event->code == WLAND_E_IF_DEL) {
-			wland_fws_del_interface(ifp);
-			wland_del_if(drvr, emsg_be->bsscfgidx);
-			/* ifp is freed with its netdev; no handler may run. */
-			goto event_free;
 		}
 
 		if (emsg_be->event_code < WLAND_E_LAST &&

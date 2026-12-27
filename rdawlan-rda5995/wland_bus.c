@@ -132,11 +132,7 @@ int wland_bus_start(struct device *dev)
 		if (ret < 0) {
 			dev_err(dev, "failed to attach P2P netdev: %d\n", ret);
 			drvr->p2p_enable = false;
-			/* Unregistering frees the netdev and ifp with it */
-			wland_fws_del_interface(ifp);
-			unregister_netdev(ifp->ndev);
-			drvr->iflist[0] = NULL;
-			ifp = NULL;
+			wland_netdev_detach(ifp);
 			goto out;
 		}
 	}
@@ -304,13 +300,7 @@ void wland_bus_detach(struct device *dev)
 
 	wland_fweh_detach(drvr);
 
-	/* The primary interface is removed last. */
-	for (i = WLAND_MAX_IFS - 1; i > -1; i--) {
-		if (drvr->iflist[i]) {
-			wland_fws_del_interface(drvr->iflist[i]);
-			wland_del_if(drvr, i);
-		}
-	}
+	wland_del_ifs(drvr);
 
 	if (drvr->prot)
 		wland_proto_detach(drvr);
