@@ -466,6 +466,8 @@ static s32 wland_cfg80211_change_virtual_iface(struct wiphy *wiphy,
 			clear_bit(VIF_STATUS_AP_CREATING, &vif->sme_state);
 			clear_bit(VIF_STATUS_AP_CREATED, &vif->sme_state);
 			vif->mode = WL_MODE_P2P;
+		} else if (vif->wdev.iftype == NL80211_IFTYPE_AP) {
+			vif->mode = WL_MODE_BSS;
 		}
 		break;
 	case NL80211_IFTYPE_AP:
