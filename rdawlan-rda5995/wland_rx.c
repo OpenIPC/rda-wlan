@@ -23,6 +23,7 @@
 #include <linux/if_ether.h>
 #include <linux/etherdevice.h>
 
+#include "wland_compat.h"
 #include "wland_defs.h"
 #include "wland_utils.h"
 #include "wland_fweh.h"
@@ -465,10 +466,7 @@ void wland_netif_rx(struct wland_if *ifp, struct sk_buff *skb)
 	ifp->stats.rx_bytes += skb->len;
 	ifp->stats.rx_packets++;
 
-	if (in_interrupt())
-		netif_rx(skb);
-	else
-		netif_rx_ni(skb);
+	wland_rx_to_stack(skb);
 }
 
 /* Receive frame for delivery to OS. Callee disposes of rxp. */
@@ -692,7 +690,7 @@ static void wland_reordering_ctrl_timeout_worker(struct work_struct *work)
 static void wland_reordering_ctrl_timeout_handler(struct timer_list *t)
 {
 	struct recv_reorder_ctrl *preorder_ctrl =
-		from_timer(preorder_ctrl, t, reordering_ctrl_timer);
+		timer_container_of(preorder_ctrl, t, reordering_ctrl_timer);
 
 	schedule_work(&preorder_ctrl->reordering_ctrl_timer_work);
 }
@@ -848,7 +846,7 @@ void wland_rx_reorder_msg_deinit(struct wland_rx_info *rx_info,
 		spin_lock_irqsave(lock, flags);
 		preorder_ctrl->enable = false;
 		spin_unlock_irqrestore(lock, flags);
-		del_timer_sync(&preorder_ctrl->reordering_ctrl_timer);
+		timer_delete_sync(&preorder_ctrl->reordering_ctrl_timer);
 		cancel_work_sync(&preorder_ctrl->reordering_ctrl_timer_work);
 		spin_lock_irqsave(lock, flags);
 		preorder_ctrl->enable = false;
@@ -1001,7 +999,7 @@ static int wland_process_8023_pkt_reorder(struct wland_rx_info *rx_info,
 				  msecs_to_jiffies(REORDER_WAIT_TIME));
 	} else {
 		if (timer_pending(order_timer))
-			del_timer_sync(order_timer);
+			timer_delete_sync(order_timer);
 	}
 
 	return 0;

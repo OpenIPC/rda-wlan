@@ -30,8 +30,8 @@
 #include <net/cfg80211.h>
 #include <net/rtnetlink.h>
 #include <net/netlink.h>
-#include <asm/unaligned.h>
 
+#include "wland_compat.h"
 #include "wland_defs.h"
 #include "wland_utils.h"
 #include "wland_fweh.h"
@@ -145,13 +145,14 @@ struct parsed_vndr_ies {
 	struct parsed_vndr_ie_info ie_info[VNDR_IE_PARSE_LIMIT];
 };
 
-int wland_wait_for_scancmp_event(struct wland_cfg80211_info *cfg, bool *lockvar)
+static int wland_wait_for_scancmp_event(struct wland_cfg80211_info *cfg,
+					bool *lockvar)
 {
 	return wait_event_interruptible_timeout(cfg->scanid_wait, !(*lockvar),
 						msecs_to_jiffies(SCAN_CMP_TIMEOUT));
 }
 
-void wland_wait_event_scancmp_wakeup(struct wland_cfg80211_info *cfg)
+static void wland_wait_event_scancmp_wakeup(struct wland_cfg80211_info *cfg)
 {
 	wake_up(&cfg->scanid_wait);
 }
@@ -374,7 +375,7 @@ s32 wland_notify_escan_complete(struct wland_cfg80211_info *cfg,
 	cfg->scan_request = NULL;
 
 	if (timer_pending(&cfg->scan_timeout)) {
-		del_timer_sync(&cfg->scan_timeout);
+		timer_delete_sync(&cfg->scan_timeout);
 		wland_clear_scan_busy(cfg);
 	}
 
@@ -435,9 +436,9 @@ static s32 wland_cfg80211_change_virtual_iface(struct wiphy *wiphy,
 		if (vif->wdev.iftype == NL80211_IFTYPE_P2P_CLIENT) {
 			set_bit(VIF_STATUS_CHANGEING, &vif->sme_state);
 			if (timer_pending(&conn_info->timer))
-				del_timer_sync(&conn_info->timer);
+				timer_delete_sync(&conn_info->timer);
 			if (timer_pending(cr_timer))
-				del_timer_sync(cr_timer);
+				timer_delete_sync(cr_timer);
 			cancel_work_sync(
 				&conn_info->connect_restorework_timeout_work);
 
@@ -465,6 +466,8 @@ static s32 wland_cfg80211_change_virtual_iface(struct wiphy *wiphy,
 			clear_bit(VIF_STATUS_AP_CREATING, &vif->sme_state);
 			clear_bit(VIF_STATUS_AP_CREATED, &vif->sme_state);
 			vif->mode = WL_MODE_P2P;
+		} else if (vif->wdev.iftype == NL80211_IFTYPE_AP) {
+			vif->mode = WL_MODE_BSS;
 		}
 		break;
 	case NL80211_IFTYPE_AP:
@@ -655,7 +658,7 @@ static s32 wland_cfg80211_scan(struct wiphy *wiphy,
 scan_out:
 	wland_clear_scan_busy(cfg);
 	if (timer_pending(&cfg->scan_timeout))
-		del_timer_sync(&cfg->scan_timeout);
+		timer_delete_sync(&cfg->scan_timeout);
 	cfg->scan_request = NULL;
 	return err;
 }
@@ -718,11 +721,11 @@ static void wland_link_down(struct wland_cfg80211_vif *vif)
 	if (test_bit(VIF_STATUS_CONNECTING, &vif->sme_state)) {
 		cancel_work_sync(&conn_info->work);
 		if (timer_pending(&conn_info->timer))
-			del_timer_sync(&conn_info->timer);
+			timer_delete_sync(&conn_info->timer);
 		cancel_work_sync(&conn_info->connect_fail_work);
 
 		if (timer_pending(&conn_info->connect_restorework_timeout))
-			del_timer_sync(&conn_info->connect_restorework_timeout);
+			timer_delete_sync(&conn_info->connect_restorework_timeout);
 		cancel_work_sync(&conn_info->connect_restorework_timeout_work);
 
 		/* the attempt never completed, so this is a connect failure */
@@ -933,7 +936,7 @@ static s32 wland_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	set_bit(VIF_STATUS_CONNECTING, &ifp->vif->sme_state);
 
 	if (timer_pending(&conn_info->connect_restorework_timeout))
-		del_timer_sync(&conn_info->connect_restorework_timeout);
+		timer_delete_sync(&conn_info->connect_restorework_timeout);
 
 	profile->rsn_cap = 0xffff;
 	rsn_ie = wland_parse_tlvs((u8 *)sme->ie, sme->ie_len,
@@ -1161,7 +1164,7 @@ done:
 		netdev_err(ndev, "failed to connect: %d\n", err);
 		clear_bit(VIF_STATUS_CONNECTING, &ifp->vif->sme_state);
 		if (timer_pending(&conn_info->timer))
-			del_timer_sync(&conn_info->timer);
+			timer_delete_sync(&conn_info->timer);
 	}
 	return err >= 0 ? 0 : err;
 }
@@ -1215,7 +1218,7 @@ s32 wland_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 
 	cancel_work_sync(&conn_info->work);
 	if (timer_pending(&conn_info->timer)) {
-		del_timer_sync(&conn_info->timer);
+		timer_delete_sync(&conn_info->timer);
 		msleep(2000);
 	}
 	cancel_work_sync(&conn_info->connect_fail_work);
@@ -1226,7 +1229,7 @@ s32 wland_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 	clear_bit(VIF_STATUS_CONNECTING, &ifp->vif->sme_state);
 
 	if (timer_pending(&conn_info->connect_restorework_timeout))
-		del_timer_sync(&conn_info->connect_restorework_timeout);
+		timer_delete_sync(&conn_info->connect_restorework_timeout);
 	cancel_work_sync(&conn_info->connect_restorework_timeout_work);
 
 	cfg->in_disconnecting = true;
@@ -1931,7 +1934,7 @@ void wland_abort_scanning(struct wland_cfg80211_info *cfg)
 	struct wland_scan_info *escan = &cfg->scan_info;
 
 	if (timer_pending(&cfg->scan_timeout))
-		del_timer_sync(&cfg->scan_timeout);
+		timer_delete_sync(&cfg->scan_timeout);
 
 	cancel_work_sync(&cfg->scan_report_work);
 
@@ -1964,7 +1967,7 @@ static s32 wland_reset_firmware(struct wland_if *ifp,
 
 static void wland_scan_timeout(struct timer_list *t)
 {
-	struct wland_cfg80211_info *cfg = from_timer(cfg, t, scan_timeout);
+	struct wland_cfg80211_info *cfg = timer_container_of(cfg, t, scan_timeout);
 	struct wland_event_msg event;
 
 	memset(&event, '\0', sizeof(struct wland_event_msg));
@@ -1985,7 +1988,7 @@ static s32 wland_wakeup_connect_worker(struct wland_cfg80211_connect_info
 static void wland_connect_timer(struct timer_list *t)
 {
 	struct wland_cfg80211_connect_info *conn_info =
-		from_timer(conn_info, t, timer);
+		timer_container_of(conn_info, t, timer);
 
 	schedule_work(&conn_info->connect_fail_work);
 }
@@ -2048,12 +2051,12 @@ static void wland_cfg80211_connect_worker(struct work_struct *work)
 static void wland_connect_restorework_timeout(struct timer_list *t)
 {
 	struct wland_cfg80211_connect_info *conn_info =
-		from_timer(conn_info, t, connect_restorework_timeout);
+		timer_container_of(conn_info, t, connect_restorework_timeout);
 
 	schedule_work(&conn_info->connect_restorework_timeout_work);
 }
 
-s32 wland_set_mcs(struct wland_if *ifp, u8 value)
+static s32 wland_set_mcs(struct wland_if *ifp, u8 value)
 {
 	s32 err;
 
@@ -2075,7 +2078,7 @@ wland_cfg80211_connect_restorework_timeout_worker(struct work_struct *work)
 	struct wland_if *ifp = netdev_priv(conn_info->ndev);
 
 	if (timer_pending(&conn_info->connect_restorework_timeout))
-		del_timer_sync(&conn_info->connect_restorework_timeout);
+		timer_delete_sync(&conn_info->connect_restorework_timeout);
 
 	if (ifp->vif->mode == WL_MODE_BSS) {
 		wland_set_mcs(ifp, 0);
@@ -2137,9 +2140,9 @@ static s32 wland_deinit_connect_info(struct wland_cfg80211_info *cfg)
 		conn_info = &vif->conn_info;
 
 		if (timer_pending(&conn_info->timer))
-			del_timer_sync(&conn_info->timer);
+			timer_delete_sync(&conn_info->timer);
 		if (timer_pending(&conn_info->connect_restorework_timeout))
-			del_timer_sync(&conn_info->connect_restorework_timeout);
+			timer_delete_sync(&conn_info->connect_restorework_timeout);
 
 		cancel_work_sync(&conn_info->work);
 		cancel_work_sync(&conn_info->connect_fail_work);
@@ -2395,7 +2398,7 @@ static s32 wland_notify_escan_handler(struct wland_if *ifp,
 			return 0;
 		}
 		if (timer_pending(&cfg->scan_timeout))
-			del_timer_sync(&cfg->scan_timeout);
+			timer_delete_sync(&cfg->scan_timeout);
 
 		netdev_dbg(ifp->ndev, "scan done: status %u, %u BSS cached\n",
 			    e->status, cfg->scan_results.count);
@@ -2412,7 +2415,7 @@ static s32 wland_notify_escan_handler(struct wland_if *ifp,
 		wland_p2p_scan_finding_common_channel(cfg, NULL);
 
 		if (timer_pending(&cfg->scan_timeout))
-			del_timer_sync(&cfg->scan_timeout);
+			timer_delete_sync(&cfg->scan_timeout);
 
 		wland_clear_scan_busy(cfg);
 		if (cfg->scan_request)
@@ -3114,7 +3117,7 @@ s32 wland_vif_clear_mgmt_ies(struct wland_cfg80211_vif *vif)
 	return 0;
 }
 
-s32 wland_cfg80211_parse_ap_settings(struct net_device *ndev,
+static s32 wland_cfg80211_parse_ap_settings(struct net_device *ndev,
 	struct cfg80211_ap_settings *settings)
 {
 	struct wland_cfg80211_profile *profile = ndev_to_prof(ndev);
@@ -3485,6 +3488,7 @@ static int wland_cfg80211_del_station(struct wiphy *wiphy,
 	return 0;
 }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
 static void wland_cfg80211_mgmt_frame_register(struct wiphy *wiphy,
 	struct wireless_dev *wdev, u16 frame_type, bool reg)
 {
@@ -3497,6 +3501,7 @@ static void wland_cfg80211_mgmt_frame_register(struct wiphy *wiphy,
 	else
 		vif->mgmt_rx_reg &= ~BIT(mgmt_type);
 }
+#endif
 
 static s32
 wland_cfg80211_change_bss(struct wiphy *wiphy, struct net_device *dev,
@@ -3508,7 +3513,7 @@ wland_cfg80211_change_bss(struct wiphy *wiphy, struct net_device *dev,
 static s32 wland_cfg80211_mgmt_tx(struct wiphy *wiphy,
 	struct wireless_dev *wdev,
 	struct cfg80211_mgmt_tx_params *params,
-	u64 *cookie)
+	u64 cookie)
 {
 	struct wland_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
 	const struct ieee80211_mgmt *mgmt;
@@ -3520,8 +3525,6 @@ static s32 wland_cfg80211_mgmt_tx(struct wiphy *wiphy,
 	u16 action_len;
 	struct wland_cfg80211_vif *vif =
 		container_of(wdev, struct wland_cfg80211_vif, wdev);
-
-	*cookie = 0;
 
 	if (!params || !params->buf || params->len < DOT11_MGMT_HDR_LEN) {
 		wiphy_err(wiphy, "invalid or truncated management frame\n");
@@ -3550,7 +3553,7 @@ static s32 wland_cfg80211_mgmt_tx(struct wiphy *wiphy,
 			vif = cfg->p2p.bss_idx[P2PAPI_BSSCFG_DEVICE].vif;
 		err = wland_vif_set_mgmt_ie(vif, WLAND_VNDR_IE_PRBRSP_FLAG,
 					    &(params->buf)[ie_offset], ie_len);
-		cfg80211_mgmt_tx_status(wdev, *cookie, params->buf, params->len,
+		cfg80211_mgmt_tx_status(wdev, cookie, params->buf, params->len,
 					true, GFP_KERNEL);
 	} else if (ieee80211_is_action(mgmt->frame_control)) {
 		action_len = params->len - DOT11_MGMT_HDR_LEN;
@@ -3565,7 +3568,7 @@ static s32 wland_cfg80211_mgmt_tx(struct wiphy *wiphy,
 			return -ENOMEM;
 
 		action_frame = &af_params->action_frame;
-		action_frame->packet_id = cpu_to_le32(*cookie);
+		action_frame->packet_id = 0;
 		memcpy(&action_frame->da[0], &mgmt->da[0], ETH_ALEN);
 		memcpy(&af_params->bssid[0], &mgmt->bssid[0], ETH_ALEN);
 		/* Length excludes the 802.11 header */
@@ -3586,12 +3589,12 @@ static s32 wland_cfg80211_mgmt_tx(struct wiphy *wiphy,
 			action_len);
 
 		wiphy_dbg(wiphy, "action frame: cookie %llu, len %u, freq %u\n",
-			  *cookie, action_len, freq);
+			  cookie, action_len, freq);
 
 		ack = wland_p2p_send_action_frame(cfg, cfg_to_ndev(cfg),
 			af_params);
 
-		cfg80211_mgmt_tx_status(wdev, *cookie, params->buf,
+		cfg80211_mgmt_tx_status(wdev, cookie, params->buf,
 			params->len, ack, GFP_KERNEL);
 		kfree(af_params);
 	} else {
@@ -3701,18 +3704,164 @@ static s32 wland_cfg80211_set_cqm_rssi_config(struct wiphy *wiphy,
 	return 0;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+static void wland_op_update_mgmt_frames(struct wiphy *wiphy,
+	struct wireless_dev *wdev, struct mgmt_frame_regs *upd)
+{
+	struct wland_cfg80211_vif *vif =
+		container_of(wdev, struct wland_cfg80211_vif, wdev);
+
+	vif->mgmt_rx_reg = upd->interface_stypes;
+}
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
+static int wland_op_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
+	unsigned int link_id)
+{
+	return wland_cfg80211_stop_ap(wiphy, ndev);
+}
+#else
+#define wland_op_stop_ap	wland_cfg80211_stop_ap
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)
+#define WLAND_KEY_DEV		struct wireless_dev *dev
+#define WLAND_KEY_NDEV		(dev->netdev)
+#else
+#define WLAND_KEY_DEV		struct net_device *dev
+#define WLAND_KEY_NDEV		(dev)
+#endif
+
+static int wland_op_add_key(struct wiphy *wiphy, WLAND_KEY_DEV, int link_id,
+	u8 key_idx, bool pairwise, const u8 *mac_addr,
+	struct key_params *params)
+{
+	return wland_cfg80211_add_key(wiphy, WLAND_KEY_NDEV, key_idx, pairwise,
+				      mac_addr, params);
+}
+
+static int wland_op_del_key(struct wiphy *wiphy, WLAND_KEY_DEV, int link_id,
+	u8 key_idx, bool pairwise, const u8 *mac_addr)
+{
+	return wland_cfg80211_del_key(wiphy, WLAND_KEY_NDEV, key_idx, pairwise,
+				      mac_addr);
+}
+
+static int wland_op_get_key(struct wiphy *wiphy, WLAND_KEY_DEV, int link_id,
+	u8 key_idx, bool pairwise, const u8 *mac_addr, void *cookie,
+	void (*callback)(void *cookie, struct key_params *params))
+{
+	return wland_cfg80211_get_key(wiphy, WLAND_KEY_NDEV, key_idx, pairwise,
+				      mac_addr, cookie, callback);
+}
+
+static int wland_op_default_key(struct wiphy *wiphy, struct net_device *ndev,
+	int link_id, u8 key_idx, bool unicast, bool multicast)
+{
+	return wland_cfg80211_config_default_key(wiphy, ndev, key_idx, unicast,
+						 multicast);
+}
+
+static int wland_op_default_mgmt_key(struct wiphy *wiphy, WLAND_KEY_DEV,
+	int link_id, u8 key_idx)
+{
+	return wland_cfg80211_config_default_mgmt_key(wiphy, WLAND_KEY_NDEV,
+						      key_idx);
+}
+#else
+#define wland_op_add_key		wland_cfg80211_add_key
+#define wland_op_del_key		wland_cfg80211_del_key
+#define wland_op_get_key		wland_cfg80211_get_key
+#define wland_op_default_key		wland_cfg80211_config_default_key
+#define wland_op_default_mgmt_key	wland_cfg80211_config_default_mgmt_key
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0)
+static int wland_op_change_beacon(struct wiphy *wiphy, struct net_device *ndev,
+	struct cfg80211_ap_update *info)
+{
+	return wland_cfg80211_change_beacon(wiphy, ndev, &info->beacon);
+}
+#else
+#define wland_op_change_beacon	wland_cfg80211_change_beacon
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+static int wland_op_set_wiphy_params(struct wiphy *wiphy, int radio_idx,
+	u32 changed)
+{
+	return wland_cfg80211_set_wiphy_params(wiphy, changed);
+}
+#else
+#define wland_op_set_wiphy_params	wland_cfg80211_set_wiphy_params
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)
+static int wland_op_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+	const u8 *mac, struct station_info *sinfo)
+{
+	return wland_cfg80211_get_station(wiphy, wdev->netdev, mac, sinfo);
+}
+
+static int wland_op_del_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+	struct station_del_parameters *params)
+{
+	return wland_cfg80211_del_station(wiphy, wdev->netdev, params);
+}
+#else
+#define wland_op_get_station	wland_cfg80211_get_station
+#define wland_op_del_station	wland_cfg80211_del_station
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+static int wland_op_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+	struct cfg80211_mgmt_tx_params *params, u64 cookie)
+{
+	return wland_cfg80211_mgmt_tx(wiphy, wdev, params, cookie);
+}
+
+static int wland_op_remain_on_channel(struct wiphy *wiphy,
+	struct wireless_dev *wdev, struct ieee80211_channel *channel,
+	unsigned int duration, u64 cookie, const u8 *rx_addr)
+{
+	return wland_cfg80211_remain_on_channel(wiphy, wdev, channel, duration,
+						&cookie);
+}
+#else
+static int wland_op_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+	struct cfg80211_mgmt_tx_params *params, u64 *cookie)
+{
+	*cookie = 0;
+	return wland_cfg80211_mgmt_tx(wiphy, wdev, params, 0);
+}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 2, 0)
+static int wland_op_remain_on_channel(struct wiphy *wiphy,
+	struct wireless_dev *wdev, struct ieee80211_channel *channel,
+	unsigned int duration, u64 *cookie, const u8 *rx_addr)
+{
+	return wland_cfg80211_remain_on_channel(wiphy, wdev, channel, duration,
+						cookie);
+}
+#else
+#define wland_op_remain_on_channel	wland_cfg80211_remain_on_channel
+#endif
+#endif
+
 static struct cfg80211_ops wl_cfg80211_ops = {
 	.change_virtual_intf = wland_cfg80211_change_virtual_iface,
 	.scan = wland_cfg80211_scan,
-	.set_wiphy_params = wland_cfg80211_set_wiphy_params,
+	.set_wiphy_params = wland_op_set_wiphy_params,
 	.join_ibss = wland_cfg80211_join_ibss,
 	.leave_ibss = wland_cfg80211_leave_ibss,
-	.get_station = wland_cfg80211_get_station,
-	.add_key = wland_cfg80211_add_key,
-	.del_key = wland_cfg80211_del_key,
-	.get_key = wland_cfg80211_get_key,
-	.set_default_key = wland_cfg80211_config_default_key,
-	.set_default_mgmt_key = wland_cfg80211_config_default_mgmt_key,
+	.get_station = wland_op_get_station,
+	.add_key = wland_op_add_key,
+	.del_key = wland_op_del_key,
+	.get_key = wland_op_get_key,
+	.set_default_key = wland_op_default_key,
+	.set_default_mgmt_key = wland_op_default_mgmt_key,
 	.set_power_mgmt = wland_cfg80211_set_power_mgmt,
 	.connect = wland_cfg80211_connect,
 	.disconnect = wland_cfg80211_disconnect,
@@ -3722,16 +3871,20 @@ static struct cfg80211_ops wl_cfg80211_ops = {
 	.del_pmksa = wland_cfg80211_del_pmksa,
 	.flush_pmksa = wland_cfg80211_flush_pmksa,
 	.start_ap = wland_cfg80211_start_ap,
-	.stop_ap = wland_cfg80211_stop_ap,
-	.change_beacon = wland_cfg80211_change_beacon,
-	.del_station = wland_cfg80211_del_station,
+	.stop_ap = wland_op_stop_ap,
+	.change_beacon = wland_op_change_beacon,
+	.del_station = wland_op_del_station,
 	.mgmt_tx_cancel_wait = wland_cfg80211_mgmt_tx_cancel_wait,
 	.sched_scan_start = wland_cfg80211_sched_scan_start,
 	.sched_scan_stop = wland_cfg80211_sched_scan_stop,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+	.update_mgmt_frame_registrations = wland_op_update_mgmt_frames,
+#else
 	.mgmt_frame_register = wland_cfg80211_mgmt_frame_register,
+#endif
 	.change_bss = wland_cfg80211_change_bss,
-	.mgmt_tx = wland_cfg80211_mgmt_tx,
-	.remain_on_channel = wland_cfg80211_remain_on_channel,
+	.mgmt_tx = wland_op_mgmt_tx,
+	.remain_on_channel = wland_op_remain_on_channel,
 	.cancel_remain_on_channel = wland_cfg80211_cancel_remain_on_channel,
 	.crit_proto_start = wland_cfg80211_crit_proto_start,
 	.crit_proto_stop = wland_cfg80211_crit_proto_stop,
@@ -3853,7 +4006,7 @@ static void wland_cfg80211_reg_notifier(struct wiphy *wiphy,
 	}
 
 	if (request->alpha2[0] == '0' && request->alpha2[1] == '0') {
-		strncpy(cspec.country_abbrev, "XY", strlen("XY"));
+		memcpy(cspec.country_abbrev, "XY", 2);
 		cspec.rev = 4;
 	} else {
 		memcpy(cspec.country_abbrev, request->alpha2, 2);
@@ -4145,8 +4298,13 @@ done:
 out:
 	{
 		struct cfg80211_roam_info roam_info = {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
+			.links[0].channel = notify_channel,
+			.links[0].bssid = (u8 *) profile->bssid,
+#else
 			.channel = notify_channel,
 			.bssid = (u8 *) profile->bssid,
+#endif
 			.req_ie = conn_info->req_ie,
 			.req_ie_len = conn_info->req_ie_len,
 			.resp_ie = conn_info->resp_ie,
@@ -4334,8 +4492,8 @@ static s32 wland_notify_connect_status(struct wland_if *ifp,
 				sinfo.generation = generation;
 				cancel_work_sync(cr_work);
 
-				cfg80211_new_sta(ndev, e->addr, &sinfo,
-						 GFP_ATOMIC);
+				cfg80211_new_sta(wland_sta_dev(ndev), e->addr,
+						 &sinfo, GFP_ATOMIC);
 			}
 		} else if (e->event_code == WLAND_E_DISCONNECT_IND) {
 			if (e->action == WLAND_ACTION_AP_DISCONNECTED) {
@@ -4347,8 +4505,8 @@ static s32 wland_notify_connect_status(struct wland_if *ifp,
 						continue;
 
 					if (sta_info->connect) {
-						cfg80211_del_sta(ndev, e->addr,
-								 GFP_ATOMIC);
+						cfg80211_del_sta(wland_sta_dev(ndev),
+								 e->addr, GFP_ATOMIC);
 						sta_info->connect = 0;
 					}
 					break;
@@ -4356,7 +4514,7 @@ static s32 wland_notify_connect_status(struct wland_if *ifp,
 				spin_unlock_bh(sta_lock);
 				wland_flush_rx_reorder_msg(rx_info, e->addr);
 				if (timer_pending(cr_timer))
-					del_timer_sync(cr_timer);
+					timer_delete_sync(cr_timer);
 				cancel_work_sync(cr_work);
 			}
 		}
@@ -4369,7 +4527,7 @@ static s32 wland_notify_connect_status(struct wland_if *ifp,
 		if ((e->event_code == WLAND_E_CONNECT_IND)
 			&& (e->status == STATUS_SUCCESS)) {
 			if (timer_pending(&conn_info->timer))
-				del_timer_sync(&conn_info->timer);
+				timer_delete_sync(&conn_info->timer);
 			if (test_bit(VIF_STATUS_CHANGEING,
 				     &ifp->vif->sme_state)) {
 				clear_bit(VIF_STATUS_CONNECTING,
@@ -4434,7 +4592,7 @@ static s32 wland_notify_connect_status(struct wland_if *ifp,
 					wland_wakeup_connect_worker(conn_info);
 				} else {
 					if (timer_pending(&conn_info->timer))
-						del_timer_sync(&conn_info->timer);
+						timer_delete_sync(&conn_info->timer);
 
 					wland_connect_failed(ifp->vif, 0,
 							     true);
@@ -4446,10 +4604,10 @@ static s32 wland_notify_connect_status(struct wland_if *ifp,
 			wland_tx_pkt_reinit(rx_info);
 
 			if (timer_pending(&conn_info->timer))
-				del_timer_sync(&conn_info->timer);
+				timer_delete_sync(&conn_info->timer);
 
 			if (timer_pending(cr_timer))
-				del_timer_sync(cr_timer);
+				timer_delete_sync(cr_timer);
 			cancel_work_sync(cr_work);
 
 			if (ifp->vif->mode != WL_MODE_IBSS) {
@@ -4481,7 +4639,7 @@ static s32 wland_notify_connect_status(struct wland_if *ifp,
 		break;
 	case WL_MODE_IBSS:
 		if (timer_pending(&conn_info->timer))
-			del_timer_sync(&conn_info->timer);
+			timer_delete_sync(&conn_info->timer);
 
 		if (wland_is_nonetwork(cfg, e)) {
 			if (ifp->vif->mode != WL_MODE_IBSS)
@@ -4723,7 +4881,7 @@ static s32 wland_notify_arp_offload_event(struct wland_if *ifp,
 		wland_set_mcs(ifp, 0);
 		wland_set_txrate(ifp, 0);
 		if (timer_pending(&conn_info->connect_restorework_timeout))
-			del_timer_sync(&conn_info->connect_restorework_timeout);
+			timer_delete_sync(&conn_info->connect_restorework_timeout);
 		cancel_work_sync(&conn_info->connect_restorework_timeout_work);
 	}
 
@@ -4869,7 +5027,7 @@ static s32 wland_construct_reginfo(struct wland_cfg80211_info *cfg, u32 bw_cap)
 	return 0;
 }
 
-static s32 wland_update_wiphybands(struct wland_cfg80211_info *cfg, bool notify)
+static s32 wland_update_wiphybands(struct wland_cfg80211_info *cfg)
 {
 	struct wland_if *ifp = netdev_priv(cfg_to_ndev(cfg));
 	struct wiphy *wiphy = cfg_to_wiphy(cfg);
@@ -4938,8 +5096,6 @@ static s32 wland_update_wiphybands(struct wland_cfg80211_info *cfg, bool notify)
 	}
 
 	wiphy->bands[NL80211_BAND_2GHZ] = bands[NL80211_BAND_2GHZ];
-	if (notify)
-		wiphy_apply_custom_regulatory(wiphy, &wland_regdom);
 
 	return err;
 }
@@ -4957,7 +5113,7 @@ s32 wland_cfg80211_updata_mac(struct wland_cfg80211_info *cfg)
 		return ret < 0 ? ret : -ENODATA;
 
 	memcpy(ifp->mac_addr, mac_addr, ETH_ALEN);
-	memcpy(ifp->ndev->dev_addr, mac_addr, ETH_ALEN);
+	wland_set_dev_addr(ifp->ndev, mac_addr);
 	memcpy(ifp->ndev->perm_addr, mac_addr, ETH_ALEN);
 	ifp->ndev->addr_assign_type = NET_ADDR_PERM;
 	memcpy(cfg_to_wiphy(cfg)->perm_addr, mac_addr, ETH_ALEN);
@@ -4965,7 +5121,7 @@ s32 wland_cfg80211_updata_mac(struct wland_cfg80211_info *cfg)
 	if (p2p_ifp) {
 		wland_p2p_generate_bss_mac(&cfg->p2p, NULL);
 		memcpy(p2p_ifp->mac_addr, cfg->p2p.dev_addr, ETH_ALEN);
-		memcpy(p2p_ifp->ndev->dev_addr, p2p_ifp->mac_addr, ETH_ALEN);
+		wland_set_dev_addr(p2p_ifp->ndev, p2p_ifp->mac_addr);
 	}
 
 	/* The preinit command applies the eFuse address to firmware. */
@@ -4999,7 +5155,7 @@ s32 wland_cfg80211_up(struct net_device *ndev)
 	if (err < 0)
 		goto up_exit;
 
-	err = wland_update_wiphybands(cfg, true);
+	err = wland_update_wiphybands(cfg);
 	if (err)
 		goto up_exit;
 

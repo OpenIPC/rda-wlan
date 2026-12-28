@@ -30,7 +30,9 @@ The bus defaults to USB. For SDIO:
 ## rdawlan-rda5995
 
 A separate copy of Rdamicro's `rdaw80211` driver, USB only, maintained for
-the RDA5995 on FH8626V100 cameras with Linux 4.19. Unlike `rdawlan/`, it
+the RDA5995 on FH8626V100 cameras. It builds on Linux 4.19 to 7.3; the
+differences between them are in `wland_compat.h` and in the `wland_op_*`
+functions of `wland_cfg80211.c`. Unlike `rdawlan/`, it
 compiles no firmware in: it loads the chip firmware through the firmware
 loader from `/lib/firmware`. With the default `firmware_path=sta`:
 

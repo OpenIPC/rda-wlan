@@ -136,7 +136,7 @@ struct wland_p2p_info {
 	struct ieee80211_channel remain_on_channel;
 	enum nl80211_channel_type remain_on_chan_type;
 	struct delayed_work delay_remain_onchannel_work;
-	u32 remain_on_channel_cookie;
+	u64 remain_on_channel_cookie;
 	u8 next_af_subtype;
 	struct completion send_af_done;
 	struct afx_hdl afx_hdl;

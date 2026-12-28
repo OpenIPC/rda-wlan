@@ -32,6 +32,7 @@
 #include <net/rtnetlink.h>
 #include <net/netlink.h>
 
+#include "wland_compat.h"
 #include "wland_defs.h"
 #include "wland_utils.h"
 #include "wland_fweh.h"
@@ -782,6 +783,13 @@ s32 wland_p2p_scan_prep(struct wiphy *wiphy,
 		request->ie, request->ie_len);
 }
 
+static void wland_p2p_next_cookie(struct wland_p2p_info *p2p)
+{
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
+	p2p->remain_on_channel_cookie++;
+#endif
+}
+
 struct wland_remain_on_channel_para {
 	u8 chnum;
 	u32 duration;
@@ -832,7 +840,7 @@ static s32 wland_p2p_discover_listen(struct wland_p2p_info *p2p, u8 channel,
 
 	if (!err) {
 		set_bit(P2P_STATUS_DISCOVER_LISTEN, &p2p->status);
-		p2p->remain_on_channel_cookie++;
+		wland_p2p_next_cookie(p2p);
 	}
 exit:
 	return err;
@@ -862,6 +870,13 @@ int wland_cfg80211_p2p_remain_on_channel(struct wiphy *wiphy,
 	struct wland_cfg80211_vif *vif0 = cfg->pub->iflist[0]->vif;
 	struct wland_cfg80211_vif *vif1 = cfg->pub->iflist[1]->vif;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+	if (test_bit(P2P_STATUS_DISCOVER_LISTEN, &p2p->status))
+		cfg80211_remain_on_channel_expired(
+			wdev, p2p->remain_on_channel_cookie,
+			&p2p->remain_on_channel, GFP_KERNEL);
+	p2p->remain_on_channel_cookie = *cookie;
+#endif
 	set_bit(SCAN_STATUS_BUSY, &cfg->scan_status);
 
 	atomic_set(&p2p->p2p_alive_timer_count, 0);
@@ -871,7 +886,7 @@ int wland_cfg80211_p2p_remain_on_channel(struct wiphy *wiphy,
 	    test_bit(VIF_STATUS_CONNECTING, &vif0->sme_state) ||
 	    test_bit(VIF_STATUS_CONNECTING, &vif1->sme_state)) {
 		wiphy_dbg(wiphy, "getting IP, delay scan\n");
-		p2p->remain_on_channel_cookie++;
+		wland_p2p_next_cookie(p2p);
 		*cookie = p2p->remain_on_channel_cookie;
 		memcpy(&p2p->remain_on_channel, channel, sizeof(*channel));
 		schedule_delayed_work(&p2p->delay_remain_onchannel_work,
@@ -1045,7 +1060,7 @@ static void wland_p2p_afx_handler(struct work_struct *work)
 	if (afx_hdl->is_listen && afx_hdl->my_listen_chan)
 		/* Listen for a random 100, 200 or 300 ms */
 		err = wland_p2p_discover_listen(p2p, afx_hdl->my_listen_chan,
-						100 * (1 + prandom_u32() % 3));
+						100 * (1 + get_random_u32() % 3));
 	else
 		err = wland_p2p_act_frm_search(p2p, afx_hdl->peer_listen_chan);
 
@@ -1927,14 +1942,14 @@ static void wland_p2p_alive_timeout_worker(struct work_struct *work)
 			     p2p_alive_timeout_work);
 	struct wland_if *ifp = p2p->cfg->pub->iflist[P2PAPI_BSSCFG_PRIMARY];
 
-	del_timer_sync(&p2p->p2p_alive_timer);
+	timer_delete_sync(&p2p->p2p_alive_timer);
 
 	wland_fil_set_cmd_data(ifp, WID_P2P_ENABLE, &val, sizeof(val));
 }
 
 static void wland_p2p_alive_timeout(struct timer_list *t)
 {
-	struct wland_p2p_info *p2p = from_timer(p2p, t, p2p_alive_timer);
+	struct wland_p2p_info *p2p = timer_container_of(p2p, t, p2p_alive_timer);
 	struct wland_if *p2p_ifp = p2p->bss_idx[P2PAPI_BSSCFG_DEVICE].vif->ifp;
 
 	if (!wland_check_vif_up(p2p_ifp->vif))
@@ -2055,7 +2070,7 @@ void cfg80211_p2p_detach(struct wland_p2p_info *p2p)
 	cancel_delayed_work_sync(&p2p->delay_remain_onchannel_work);
 	cancel_work_sync(&p2p->afx_hdl.afx_work);
 
-	del_timer_sync(&p2p->p2p_alive_timer);
+	timer_delete_sync(&p2p->p2p_alive_timer);
 	cancel_work_sync(&p2p->p2p_alive_timeout_work);
 
 	if (vif) {
