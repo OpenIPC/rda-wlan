@@ -871,6 +871,10 @@ int wland_cfg80211_p2p_remain_on_channel(struct wiphy *wiphy,
 	struct wland_cfg80211_vif *vif1 = cfg->pub->iflist[1]->vif;
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
+	if (test_bit(P2P_STATUS_DISCOVER_LISTEN, &p2p->status))
+		cfg80211_remain_on_channel_expired(
+			wdev, p2p->remain_on_channel_cookie,
+			&p2p->remain_on_channel, GFP_KERNEL);
 	p2p->remain_on_channel_cookie = *cookie;
 #endif
 	set_bit(SCAN_STATUS_BUSY, &cfg->scan_status);
